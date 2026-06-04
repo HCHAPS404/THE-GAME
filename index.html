@@ -1,0 +1,1032 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Game: Origins</title>
+  <!--
+    THE GAME: ORIGINS
+    Demo web autocontenida para hackathon.
+
+    Cómo ejecutar:
+    1. Abrir este archivo index.html directamente en Google Chrome.
+    2. No requiere servidor local, Node.js, librerías externas ni assets externos.
+
+    Controles:
+    - Enter: iniciar / confirmar / reiniciar
+    - A/D o Flechas: seleccionar / mover
+    - W o Flecha arriba: acelerar
+    - S o Flecha abajo: frenar
+    - Space: metralleta
+    - E: Pulso EMP si hay cargas
+    - Esc: pausa
+  -->
+  <style>
+    :root {
+      --bg: #05070f;
+      --cyan: #00f5ff;
+      --magenta: #ff2bd6;
+      --yellow: #ffd166;
+      --danger: #ff3355;
+      --green: #4dff88;
+      --text: #eef7ff;
+      --muted: #9fb4c9;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 15% 20%, rgba(0, 245, 255, 0.14), transparent 28%),
+        radial-gradient(circle at 85% 80%, rgba(255, 43, 214, 0.12), transparent 30%),
+        var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    #gameShell {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    canvas {
+      width: min(100vw, 177.777vh);
+      height: min(56.25vw, 100vh);
+      max-width: 100vw;
+      max-height: 100vh;
+      background: #05070f;
+      box-shadow: 0 0 45px rgba(0, 245, 255, 0.25), inset 0 0 80px rgba(0, 0, 0, 0.55);
+      border: 1px solid rgba(0, 245, 255, 0.25);
+    }
+
+    #statusNote {
+      position: fixed;
+      left: 16px;
+      bottom: 12px;
+      font-size: 12px;
+      color: rgba(238, 247, 255, 0.62);
+      pointer-events: none;
+      letter-spacing: 0.04em;
+    }
+  </style>
+</head>
+<body>
+  <div id="gameShell">
+    <canvas id="gameCanvas" width="960" height="540"></canvas>
+  </div>
+  <div id="statusNote">The Game: Origins · HTML/CSS/JS · Canvas 2D · Chrome</div>
+
+  <script>
+    "use strict";
+
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width;
+    const H = canvas.height;
+
+    const STATE = {
+      START: "START",
+      CHARACTER_SELECT: "CHARACTER_SELECT",
+      CAR_SELECT: "CAR_SELECT",
+      RACE: "RACE",
+      WIN: "WIN",
+      LOSE: "LOSE",
+      PAUSE: "PAUSE"
+    };
+
+    const keys = new Set();
+    const pressed = new Set();
+
+    window.addEventListener("keydown", (event) => {
+      const code = event.code;
+      if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(code)) {
+        event.preventDefault();
+      }
+      keys.add(code);
+      pressed.add(code);
+    });
+
+    window.addEventListener("keyup", (event) => {
+      keys.delete(event.code);
+    });
+
+    const rand = (min, max) => Math.random() * (max - min) + min;
+    const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+    function rectsOverlap(a, b) {
+      return a.x < b.x + b.w &&
+             a.x + a.w > b.x &&
+             a.y < b.y + b.h &&
+             a.y + a.h > b.y;
+    }
+
+    function drawText(text, x, y, size = 20, color = "#eef7ff", align = "left", weight = "600") {
+      ctx.font = `${weight} ${size}px system-ui, Segoe UI, sans-serif`;
+      ctx.fillStyle = color;
+      ctx.textAlign = align;
+      ctx.fillText(text, x, y);
+    }
+
+    function drawPanel(x, y, w, h) {
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 12, 24, 0.84)";
+      ctx.strokeStyle = "rgba(0, 245, 255, 0.45)";
+      ctx.lineWidth = 2;
+      ctx.shadowColor = "rgba(0, 245, 255, 0.24)";
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 14);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const characters = [
+      {
+        id: "jes",
+        name: "Jes",
+        tagline: "Rebelde de los barrios bajos",
+        accelerationMultiplier: 1.18,
+        maxSpeedMultiplier: 1.00,
+        controlMultiplier: 1.00,
+        hpMultiplier: 0.88,
+        color: "#00f5ff"
+      },
+      {
+        id: "trish",
+        name: "Trish",
+        tagline: "Rival corporativa de alto riesgo",
+        accelerationMultiplier: 1.00,
+        maxSpeedMultiplier: 1.14,
+        controlMultiplier: 0.88,
+        hpMultiplier: 1.00,
+        color: "#ff2bd6"
+      }
+    ];
+
+    const cars = [
+      {
+        id: "street",
+        name: "Callejero",
+        tagline: "Balanceado, liviano, fácil de controlar",
+        baseHp: 100,
+        baseMaxSpeed: 650,
+        baseAcceleration: 320,
+        baseControl: 430,
+        color: "#ffd166"
+      },
+      {
+        id: "armored",
+        name: "Blindado",
+        tagline: "Más resistencia, menor velocidad",
+        baseHp: 135,
+        baseMaxSpeed: 540,
+        baseAcceleration: 250,
+        baseControl: 360,
+        color: "#4dff88"
+      }
+    ];
+
+    class Player {
+      constructor(character, car) {
+        this.character = character;
+        this.car = car;
+        this.w = 44;
+        this.h = 72;
+        this.x = W / 2 - this.w / 2;
+        this.y = H - 112;
+        this.hpMax = Math.round(car.baseHp * character.hpMultiplier);
+        this.hp = this.hpMax;
+        this.speed = 260;
+        this.minSpeed = 170;
+        this.maxSpeed = car.baseMaxSpeed * character.maxSpeedMultiplier;
+        this.acceleration = car.baseAcceleration * character.accelerationMultiplier;
+        this.control = car.baseControl * character.controlMultiplier;
+        this.fireCooldown = 0;
+        this.empCharges = 0;
+        this.empCooldown = 0;
+        this.attackGlow = 0;
+        this.invulnerability = 0;
+      }
+
+      get bounds() {
+        return { x: this.x, y: this.y, w: this.w, h: this.h };
+      }
+
+      update(dt, game) {
+        const accelerating = keys.has("KeyW") || keys.has("ArrowUp");
+        const braking = keys.has("KeyS") || keys.has("ArrowDown");
+        const left = keys.has("KeyA") || keys.has("ArrowLeft");
+        const right = keys.has("KeyD") || keys.has("ArrowRight");
+
+        if (accelerating) this.speed += this.acceleration * dt;
+        else if (braking) this.speed -= this.acceleration * 1.2 * dt;
+        else this.speed -= this.acceleration * 0.24 * dt;
+
+        this.speed = clamp(this.speed, this.minSpeed, this.maxSpeed);
+
+        const lateralSpeed = this.control * (0.65 + this.speed / this.maxSpeed * 0.55);
+        if (left) this.x -= lateralSpeed * dt;
+        if (right) this.x += lateralSpeed * dt;
+
+        const roadLeft = game.roadLeftAt(this.y) + 16;
+        const roadRight = game.roadRightAt(this.y) - this.w - 16;
+        this.x = clamp(this.x, roadLeft, roadRight);
+
+        this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+        this.empCooldown = Math.max(0, this.empCooldown - dt);
+        this.attackGlow = Math.max(0, this.attackGlow - dt * 5);
+        this.invulnerability = Math.max(0, this.invulnerability - dt);
+
+        if (keys.has("Space") && this.fireCooldown <= 0) {
+          game.spawnBullet(this.x + this.w / 2, this.y + 6);
+          this.fireCooldown = 0.085;
+          this.attackGlow = 1;
+        }
+
+        if (pressed.has("KeyE") && this.empCharges > 0 && this.empCooldown <= 0) {
+          this.empCharges--;
+          this.empCooldown = 1.0;
+          game.useEMP(this.x + this.w / 2, this.y + this.h / 2);
+        }
+      }
+
+      damage(amount) {
+        if (this.invulnerability > 0) return;
+        this.hp = Math.max(0, this.hp - amount);
+        this.invulnerability = 0.45;
+      }
+
+      draw() {
+        ctx.save();
+        const flicker = this.invulnerability > 0 && Math.floor(performance.now() / 70) % 2 === 0;
+        ctx.globalAlpha = flicker ? 0.45 : 1;
+        ctx.translate(this.x + this.w / 2, this.y + this.h / 2);
+        ctx.shadowColor = this.character.color;
+        ctx.shadowBlur = this.attackGlow > 0 ? 25 : 10;
+        ctx.fillStyle = this.car.color;
+        ctx.beginPath();
+        ctx.moveTo(0, -this.h / 2);
+        ctx.lineTo(this.w / 2, this.h * 0.28);
+        ctx.lineTo(this.w * 0.30, this.h / 2);
+        ctx.lineTo(-this.w * 0.30, this.h / 2);
+        ctx.lineTo(-this.w / 2, this.h * 0.28);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        ctx.fillRect(-12, -20, 24, 18);
+        ctx.fillStyle = this.character.color;
+        ctx.fillRect(-16, -34, 32, 6);
+        ctx.fillStyle = "#111827";
+        ctx.fillRect(-19, 16, 38, 12);
+        ctx.restore();
+      }
+    }
+
+    class Bullet {
+      constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.w = 5;
+        this.h = 15;
+        this.speed = 820;
+        this.damage = 7;
+        this.dead = false;
+      }
+
+      get bounds() {
+        return { x: this.x - this.w / 2, y: this.y - this.h, w: this.w, h: this.h };
+      }
+
+      update(dt) {
+        this.y -= this.speed * dt;
+        if (this.y < -40) this.dead = true;
+      }
+
+      draw() {
+        ctx.save();
+        ctx.shadowColor = "#ffd166";
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = "#fff2a8";
+        ctx.fillRect(this.x - this.w / 2, this.y - this.h, this.w, this.h);
+        ctx.restore();
+      }
+    }
+
+    class Enemy {
+      constructor(laneX, y, tier = 0) {
+        this.originalMaxHp = 62;
+        this.originalSpeed = rand(145, 250);
+        this.w = 42;
+        this.h = 68;
+        this.x = laneX;
+        this.y = y;
+        this.tier = tier;
+        this.destroyedCount = 0;
+        this.maxHp = this.originalMaxHp;
+        this.hp = this.maxHp;
+        this.baseSpeed = this.originalSpeed;
+        this.speed = this.baseSpeed;
+        this.slow = 0;
+        this.slowTimer = 0;
+        this.dead = false;
+        this.respawnTimer = 0;
+        this.laneShiftTimer = rand(0.6, 1.8);
+        this.targetX = laneX;
+        this.color = "#ff3355";
+      }
+
+      get bounds() {
+        return { x: this.x, y: this.y, w: this.w, h: this.h };
+      }
+
+      hit(damage, slowAmount, game) {
+        if (this.dead) return;
+        this.hp -= damage;
+        this.slow = clamp(this.slow + slowAmount, 0, 0.62);
+        this.slowTimer = 2.4;
+        game.addFloatingText("DAÑO", this.x + this.w / 2, this.y - 6, "#ffd166");
+        if (this.hp <= 0) this.destroy(game);
+      }
+
+      destroy(game) {
+        this.dead = true;
+        this.respawnTimer = 1.5;
+        this.destroyedCount++;
+        game.addExplosion(this.x + this.w / 2, this.y + this.h / 2, "#ff5a1f");
+        game.addMessage("Auto enemigo destruido: respawn con stats reducidas");
+      }
+
+      respawn(game) {
+        this.dead = false;
+        const hpReduction = Math.min(this.destroyedCount * 15, 37);
+        const speedReduction = Math.min(this.destroyedCount * 0.10, 0.45);
+        this.maxHp = Math.max(25, this.originalMaxHp - hpReduction);
+        this.hp = this.maxHp;
+        this.baseSpeed = Math.max(this.originalSpeed * 0.40, this.originalSpeed * (1 - speedReduction));
+        this.slow = 0;
+        this.slowTimer = 0;
+        this.x = game.randomRoadX(this.w);
+        this.y = rand(-320, -90);
+        this.color = this.destroyedCount > 1 ? "#8b1d35" : "#ff3355";
+      }
+
+      update(dt, game) {
+        if (this.dead) {
+          this.respawnTimer -= dt;
+          if (this.respawnTimer <= 0) this.respawn(game);
+          return;
+        }
+
+        this.laneShiftTimer -= dt;
+        if (this.laneShiftTimer <= 0) {
+          this.targetX = game.randomRoadX(this.w);
+          this.laneShiftTimer = rand(0.9, 2.0);
+        }
+        this.x += (this.targetX - this.x) * Math.min(1, dt * 1.6);
+
+        if (this.slowTimer > 0) this.slowTimer -= dt;
+        else this.slow = Math.max(0, this.slow - dt * 0.35);
+
+        const slowMultiplier = 1 - this.slow;
+        this.speed = this.baseSpeed * slowMultiplier;
+        this.y += (this.speed + game.scrollSpeed * 0.28) * dt;
+
+        if (this.y > H + 110) {
+          this.y = rand(-380, -90);
+          this.x = game.randomRoadX(this.w);
+          this.targetX = this.x;
+        }
+      }
+
+      draw() {
+        if (this.dead) return;
+        ctx.save();
+        ctx.translate(this.x + this.w / 2, this.y + this.h / 2);
+        ctx.shadowColor = this.color;
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = this.color;
+        ctx.beginPath();
+        ctx.moveTo(0, this.h / 2);
+        ctx.lineTo(this.w / 2, -this.h * 0.25);
+        ctx.lineTo(this.w * 0.28, -this.h / 2);
+        ctx.lineTo(-this.w * 0.28, -this.h / 2);
+        ctx.lineTo(-this.w / 2, -this.h * 0.25);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "rgba(0,0,0,0.55)";
+        ctx.fillRect(-13, -13, 26, 18);
+        ctx.fillStyle = this.slow > 0.05 ? "#00f5ff" : "#111827";
+        ctx.fillRect(-17, 18, 34, 10);
+        ctx.restore();
+
+        const barW = this.w;
+        const pct = clamp(this.hp / this.maxHp, 0, 1);
+        ctx.fillStyle = "rgba(0,0,0,0.65)";
+        ctx.fillRect(this.x, this.y - 10, barW, 5);
+        ctx.fillStyle = pct > 0.45 ? "#4dff88" : "#ff3355";
+        ctx.fillRect(this.x, this.y - 10, barW * pct, 5);
+      }
+    }
+
+    class Obstacle {
+      constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.w = rand(32, 58);
+        this.h = rand(28, 46);
+        this.damage = 18;
+        this.dead = false;
+      }
+
+      get bounds() {
+        return { x: this.x, y: this.y, w: this.w, h: this.h };
+      }
+
+      update(dt, game) {
+        this.y += (game.scrollSpeed * 0.88) * dt;
+        if (this.y > H + 80) this.dead = true;
+      }
+
+      draw() {
+        ctx.save();
+        ctx.fillStyle = "#6b7280";
+        ctx.shadowColor = "#ff2bd6";
+        ctx.shadowBlur = 7;
+        ctx.fillRect(this.x, this.y, this.w, this.h);
+        ctx.strokeStyle = "#ffd166";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(this.x + 4, this.y + this.h - 5);
+        ctx.lineTo(this.x + this.w - 4, this.y + 5);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    class Pickup {
+      constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.r = 14;
+        this.dead = false;
+        this.phase = 0;
+      }
+
+      get bounds() {
+        return { x: this.x - this.r, y: this.y - this.r, w: this.r * 2, h: this.r * 2 };
+      }
+
+      update(dt, game) {
+        this.phase += dt * 6;
+        this.y += game.scrollSpeed * 0.72 * dt;
+        if (this.y > H + 60) this.dead = true;
+      }
+
+      draw() {
+        const pulse = 1 + Math.sin(this.phase) * 0.12;
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.shadowColor = "#00f5ff";
+        ctx.shadowBlur = 22;
+        ctx.fillStyle = "rgba(0, 245, 255, 0.82)";
+        ctx.beginPath();
+        ctx.arc(0, 0, this.r * pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#06111f";
+        ctx.font = "bold 13px system-ui";
+        ctx.textAlign = "center";
+        ctx.fillText("EMP", 0, 4);
+        ctx.restore();
+      }
+    }
+
+    class Particle {
+      constructor(x, y, color, radius = 10, life = 0.7) {
+        this.x = x;
+        this.y = y;
+        this.color = color;
+        this.radius = radius;
+        this.life = life;
+        this.maxLife = life;
+        this.vx = rand(-70, 70);
+        this.vy = rand(-90, 60);
+      }
+
+      update(dt) {
+        this.life -= dt;
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+        this.radius += dt * 26;
+      }
+
+      draw() {
+        const a = clamp(this.life / this.maxLife, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = this.color;
+        ctx.lineWidth = 3;
+        ctx.shadowColor = this.color;
+        ctx.shadowBlur = 16;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    class FloatingText {
+      constructor(text, x, y, color) {
+        this.text = text;
+        this.x = x;
+        this.y = y;
+        this.color = color;
+        this.life = 0.8;
+      }
+      update(dt) {
+        this.life -= dt;
+        this.y -= 36 * dt;
+      }
+      draw() {
+        ctx.save();
+        ctx.globalAlpha = clamp(this.life / 0.8, 0, 1);
+        drawText(this.text, this.x, this.y, 13, this.color, "center", "800");
+        ctx.restore();
+      }
+    }
+
+    class Game {
+      constructor() {
+        this.state = STATE.START;
+        this.previousState = null;
+        this.characterIndex = 0;
+        this.carIndex = 0;
+        this.player = null;
+        this.enemies = [];
+        this.bullets = [];
+        this.obstacles = [];
+        this.pickups = [];
+        this.particles = [];
+        this.floaters = [];
+        this.messages = [];
+        this.messageTimer = 0;
+        this.roadScroll = 0;
+        this.scrollSpeed = 260;
+        this.raceTimeMax = 90;
+        this.raceTime = this.raceTimeMax;
+        this.enemySpawnTimer = 0;
+        this.obstacleSpawnTimer = 0;
+        this.pickupSpawnTimer = 4;
+        this.empWave = null;
+      }
+
+      startRace() {
+        const character = characters[this.characterIndex];
+        const car = cars[this.carIndex];
+        this.player = new Player(character, car);
+        this.enemies = [];
+        this.bullets = [];
+        this.obstacles = [];
+        this.pickups = [];
+        this.particles = [];
+        this.floaters = [];
+        this.messages = [];
+        this.messageTimer = 0;
+        this.roadScroll = 0;
+        this.raceTime = this.raceTimeMax;
+        this.enemySpawnTimer = 0.2;
+        this.obstacleSpawnTimer = 1.0;
+        this.pickupSpawnTimer = 3.2;
+        this.empWave = null;
+        for (let i = 0; i < 3; i++) {
+          this.enemies.push(new Enemy(this.randomRoadX(42), rand(-420, -80), i));
+        }
+        this.state = STATE.RACE;
+        this.addMessage("Bakata 2089: sobrevive 90 segundos");
+      }
+
+      randomRoadX(width = 40) {
+        const y = rand(80, H - 100);
+        return rand(this.roadLeftAt(y) + 22, this.roadRightAt(y) - width - 22);
+      }
+
+      roadLeftAt(y) {
+        const t = y / H;
+        return W * 0.5 - (110 + 285 * t);
+      }
+
+      roadRightAt(y) {
+        const t = y / H;
+        return W * 0.5 + (110 + 285 * t);
+      }
+
+      spawnBullet(x, y) {
+        this.bullets.push(new Bullet(x, y));
+      }
+
+      addExplosion(x, y, color) {
+        for (let i = 0; i < 8; i++) this.particles.push(new Particle(x, y, color, rand(6, 15), rand(0.45, 0.85)));
+      }
+
+      addFloatingText(text, x, y, color) {
+        this.floaters.push(new FloatingText(text, x, y, color));
+      }
+
+      addMessage(text) {
+        this.messages.unshift(text);
+        this.messages = this.messages.slice(0, 3);
+        this.messageTimer = 2.4;
+      }
+
+      useEMP(x, y) {
+        this.empWave = { x, y, radius: 10, life: 0.55, maxLife: 0.55 };
+        this.addMessage("Pulso EMP activado");
+        for (const enemy of this.enemies) {
+          if (enemy.dead) continue;
+          const ex = enemy.x + enemy.w / 2;
+          const ey = enemy.y + enemy.h / 2;
+          const distance = Math.hypot(ex - x, ey - y);
+          if (distance < 190) {
+            enemy.hit(26, 0.38, this);
+          }
+        }
+      }
+
+      update(dt) {
+        this.handleGlobalInput();
+        if (this.state === STATE.RACE) this.updateRace(dt);
+      }
+
+      handleGlobalInput() {
+        if (this.state === STATE.START && pressed.has("Enter")) this.state = STATE.CHARACTER_SELECT;
+
+        if (this.state === STATE.CHARACTER_SELECT) {
+          if (pressed.has("ArrowLeft") || pressed.has("KeyA")) this.characterIndex = (this.characterIndex + characters.length - 1) % characters.length;
+          if (pressed.has("ArrowRight") || pressed.has("KeyD")) this.characterIndex = (this.characterIndex + 1) % characters.length;
+          if (pressed.has("Enter")) this.state = STATE.CAR_SELECT;
+        }
+
+        if (this.state === STATE.CAR_SELECT) {
+          if (pressed.has("ArrowLeft") || pressed.has("KeyA")) this.carIndex = (this.carIndex + cars.length - 1) % cars.length;
+          if (pressed.has("ArrowRight") || pressed.has("KeyD")) this.carIndex = (this.carIndex + 1) % cars.length;
+          if (pressed.has("Enter")) this.startRace();
+        }
+
+        if ((this.state === STATE.WIN || this.state === STATE.LOSE) && pressed.has("Enter")) {
+          this.state = STATE.START;
+        }
+
+        if (this.state === STATE.RACE && pressed.has("Escape")) {
+          this.previousState = STATE.RACE;
+          this.state = STATE.PAUSE;
+        } else if (this.state === STATE.PAUSE && pressed.has("Escape")) {
+          this.state = this.previousState || STATE.RACE;
+        }
+      }
+
+      updateRace(dt) {
+        if (!this.player) return;
+
+        this.raceTime -= dt;
+        if (this.raceTime <= 0) {
+          this.raceTime = 0;
+          this.state = STATE.WIN;
+          return;
+        }
+
+        this.player.update(dt, this);
+        this.scrollSpeed = this.player.speed;
+        this.roadScroll += this.scrollSpeed * dt;
+        this.messageTimer = Math.max(0, this.messageTimer - dt);
+
+        this.enemySpawnTimer -= dt;
+        this.obstacleSpawnTimer -= dt;
+        this.pickupSpawnTimer -= dt;
+
+        if (this.enemySpawnTimer <= 0 && this.enemies.length < 5) {
+          this.enemies.push(new Enemy(this.randomRoadX(42), rand(-350, -80)));
+          this.enemySpawnTimer = rand(2.6, 4.4);
+        }
+
+        if (this.obstacleSpawnTimer <= 0) {
+          this.obstacles.push(new Obstacle(this.randomRoadX(52), rand(-120, -45)));
+          this.obstacleSpawnTimer = rand(1.0, 1.8);
+        }
+
+        if (this.pickupSpawnTimer <= 0) {
+          this.pickups.push(new Pickup(this.randomRoadX(28), -40));
+          this.pickupSpawnTimer = rand(6.5, 10.5);
+        }
+
+        for (const bullet of this.bullets) bullet.update(dt);
+        for (const enemy of this.enemies) enemy.update(dt, this);
+        for (const obstacle of this.obstacles) obstacle.update(dt, this);
+        for (const pickup of this.pickups) pickup.update(dt, this);
+        for (const particle of this.particles) particle.update(dt);
+        for (const floater of this.floaters) floater.update(dt);
+
+        this.resolveCollisions();
+
+        if (this.empWave) {
+          this.empWave.life -= dt;
+          this.empWave.radius += dt * 420;
+          if (this.empWave.life <= 0) this.empWave = null;
+        }
+
+        this.bullets = this.bullets.filter(b => !b.dead);
+        this.obstacles = this.obstacles.filter(o => !o.dead);
+        this.pickups = this.pickups.filter(p => !p.dead);
+        this.particles = this.particles.filter(p => p.life > 0);
+        this.floaters = this.floaters.filter(f => f.life > 0);
+
+        if (this.player.hp <= 0) this.state = STATE.LOSE;
+      }
+
+      resolveCollisions() {
+        const pb = this.player.bounds;
+
+        for (const bullet of this.bullets) {
+          if (bullet.dead) continue;
+          for (const enemy of this.enemies) {
+            if (enemy.dead) continue;
+            if (rectsOverlap(bullet.bounds, enemy.bounds)) {
+              enemy.hit(bullet.damage, 0.08, this);
+              bullet.dead = true;
+              this.particles.push(new Particle(bullet.x, bullet.y, "#ffd166", 4, 0.25));
+              break;
+            }
+          }
+        }
+
+        for (const enemy of this.enemies) {
+          if (enemy.dead) continue;
+          if (rectsOverlap(pb, enemy.bounds)) {
+            this.player.damage(16);
+            enemy.hit(8, 0.18, this);
+            this.addExplosion(this.player.x + this.player.w / 2, this.player.y + this.player.h / 2, "#ff3355");
+            this.addMessage("Choque: daño recibido");
+          }
+        }
+
+        for (const obstacle of this.obstacles) {
+          if (rectsOverlap(pb, obstacle.bounds)) {
+            this.player.damage(obstacle.damage);
+            obstacle.dead = true;
+            this.addExplosion(obstacle.x + obstacle.w / 2, obstacle.y + obstacle.h / 2, "#ffd166");
+            this.addMessage("Obstáculo impactado");
+          }
+        }
+
+        for (const pickup of this.pickups) {
+          if (rectsOverlap(pb, pickup.bounds)) {
+            pickup.dead = true;
+            this.player.empCharges = Math.min(3, this.player.empCharges + 1);
+            this.addMessage("EMP cargado: presiona E");
+            this.particles.push(new Particle(pickup.x, pickup.y, "#00f5ff", 8, 0.5));
+          }
+        }
+      }
+
+      draw() {
+        ctx.clearRect(0, 0, W, H);
+        this.drawBackground();
+
+        switch (this.state) {
+          case STATE.START: this.drawStart(); break;
+          case STATE.CHARACTER_SELECT: this.drawCharacterSelect(); break;
+          case STATE.CAR_SELECT: this.drawCarSelect(); break;
+          case STATE.RACE: this.drawRace(); break;
+          case STATE.PAUSE:
+            this.drawRace();
+            drawPanel(300, 190, 360, 140);
+            drawText("PAUSA", W / 2, 250, 40, "#00f5ff", "center", "900");
+            drawText("Esc para continuar", W / 2, 292, 18, "#eef7ff", "center", "600");
+            break;
+          case STATE.WIN: this.drawEnd(true); break;
+          case STATE.LOSE: this.drawEnd(false); break;
+        }
+      }
+
+      drawBackground() {
+        const gradient = ctx.createLinearGradient(0, 0, 0, H);
+        gradient.addColorStop(0, "#07091a");
+        gradient.addColorStop(0.55, "#07111f");
+        gradient.addColorStop(1, "#04060c");
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.save();
+        ctx.fillStyle = "rgba(0, 245, 255, 0.06)";
+        for (let i = 0; i < 22; i++) {
+          const bw = 22 + (i % 4) * 13;
+          const bh = 38 + (i % 6) * 18;
+          const x = i * 48 - 20;
+          ctx.fillRect(x, 88 - bh, bw, bh);
+        }
+        ctx.fillStyle = "rgba(255, 43, 214, 0.06)";
+        for (let i = 0; i < 18; i++) {
+          const bw = 30 + (i % 3) * 18;
+          const bh = 42 + (i % 5) * 22;
+          const x = W - i * 56;
+          ctx.fillRect(x, 106 - bh, bw, bh);
+        }
+        ctx.restore();
+      }
+
+      drawRoad() {
+        const topLeft = this.roadLeftAt(0);
+        const topRight = this.roadRightAt(0);
+        const bottomLeft = this.roadLeftAt(H);
+        const bottomRight = this.roadRightAt(H);
+
+        ctx.save();
+        const roadGrad = ctx.createLinearGradient(0, 0, 0, H);
+        roadGrad.addColorStop(0, "#111827");
+        roadGrad.addColorStop(1, "#232633");
+        ctx.fillStyle = roadGrad;
+        ctx.beginPath();
+        ctx.moveTo(topLeft, 0);
+        ctx.lineTo(topRight, 0);
+        ctx.lineTo(bottomRight, H);
+        ctx.lineTo(bottomLeft, H);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = "rgba(0, 245, 255, 0.55)";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(topLeft, 0);
+        ctx.lineTo(bottomLeft, H);
+        ctx.moveTo(topRight, 0);
+        ctx.lineTo(bottomRight, H);
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(255, 209, 102, 0.85)";
+        ctx.lineWidth = 5;
+        ctx.setLineDash([34, 28]);
+        ctx.lineDashOffset = -this.roadScroll * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(W / 2, 0);
+        ctx.lineTo(W / 2, H);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        for (let y = 40; y < H; y += 92) {
+          const offset = (this.roadScroll * 0.34) % 92;
+          const yy = y + offset - 92;
+          drawText("BAKATA", this.roadLeftAt(yy) - 82, yy, 14, "rgba(255,43,214,0.58)", "center", "800");
+          drawText("2089", this.roadRightAt(yy) + 64, yy + 22, 14, "rgba(0,245,255,0.58)", "center", "800");
+        }
+        ctx.restore();
+      }
+
+      drawRace() {
+        this.drawRoad();
+        for (const pickup of this.pickups) pickup.draw();
+        for (const obstacle of this.obstacles) obstacle.draw();
+        for (const enemy of this.enemies) enemy.draw();
+        for (const bullet of this.bullets) bullet.draw();
+        if (this.player) this.player.draw();
+        for (const particle of this.particles) particle.draw();
+        for (const floater of this.floaters) floater.draw();
+        this.drawEMPWave();
+        this.drawHUD();
+      }
+
+      drawEMPWave() {
+        if (!this.empWave) return;
+        const pct = clamp(this.empWave.life / this.empWave.maxLife, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = pct;
+        ctx.strokeStyle = "#00f5ff";
+        ctx.lineWidth = 6;
+        ctx.shadowColor = "#00f5ff";
+        ctx.shadowBlur = 28;
+        ctx.beginPath();
+        ctx.arc(this.empWave.x, this.empWave.y, this.empWave.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      drawHUD() {
+        const p = this.player;
+        drawPanel(14, 14, 330, 126);
+        drawText("THE GAME: ORIGINS", 28, 42, 18, "#00f5ff", "left", "900");
+        drawText(`Piloto: ${p.character.name}  ·  Auto: ${p.car.name}`, 28, 68, 14, "#eef7ff", "left", "700");
+
+        const hpPct = p.hp / p.hpMax;
+        ctx.fillStyle = "rgba(0,0,0,0.65)";
+        ctx.fillRect(28, 82, 210, 13);
+        ctx.fillStyle = hpPct > 0.4 ? "#4dff88" : "#ff3355";
+        ctx.fillRect(28, 82, 210 * hpPct, 13);
+        drawText(`Vida ${Math.round(p.hp)}/${p.hpMax}`, 248, 94, 13, "#eef7ff", "left", "700");
+
+        drawText(`Velocidad: ${Math.round(p.speed)}`, 28, 118, 14, "#ffd166", "left", "700");
+        drawText(`EMP: ${p.empCharges}/3`, 172, 118, 14, "#00f5ff", "left", "700");
+
+        drawPanel(W - 226, 14, 210, 92);
+        drawText("Tiempo", W - 120, 44, 14, "#9fb4c9", "center", "700");
+        drawText(`${Math.ceil(this.raceTime)}s`, W - 120, 82, 38, "#ffd166", "center", "900");
+
+        if (this.messageTimer > 0) {
+          let y = 168;
+          for (const msg of this.messages) {
+            drawText(msg, W / 2, y, 14, "#eef7ff", "center", "800");
+            y += 22;
+          }
+        }
+
+        drawText("W/A/S/D o Flechas · Space Metralleta · E EMP", W / 2, H - 18, 13, "rgba(238,247,255,0.72)", "center", "700");
+      }
+
+      drawStart() {
+        drawPanel(170, 108, 620, 324);
+        drawText("THE GAME: ORIGINS", W / 2, 176, 48, "#00f5ff", "center", "900");
+        drawText("BAKATA · 2089", W / 2, 214, 22, "#ff2bd6", "center", "800");
+        drawText("Carreras ilegales. Combate vehicular. Supervivencia.", W / 2, 258, 20, "#eef7ff", "center", "700");
+        drawText("Inspirado en Rock n' Roll Racing + Road Rash", W / 2, 292, 16, "#9fb4c9", "center", "600");
+        drawText("Presiona Enter para comenzar", W / 2, 356, 22, "#ffd166", "center", "900");
+      }
+
+      drawCharacterSelect() {
+        drawText("Selecciona Piloto", W / 2, 86, 38, "#00f5ff", "center", "900");
+        drawText("A/D o Flechas para cambiar · Enter para confirmar", W / 2, 118, 16, "#9fb4c9", "center", "600");
+        this.drawOptionCards(characters, this.characterIndex, (item, x, y, selected) => {
+          drawText(item.name, x + 150, y + 52, 28, item.color, "center", "900");
+          drawText(item.tagline, x + 150, y + 86, 14, "#eef7ff", "center", "600");
+          drawText(`Aceleración x${item.accelerationMultiplier.toFixed(2)}`, x + 150, y + 128, 14, "#ffd166", "center", "700");
+          drawText(`Velocidad x${item.maxSpeedMultiplier.toFixed(2)} · Vida x${item.hpMultiplier.toFixed(2)}`, x + 150, y + 154, 14, "#9fb4c9", "center", "700");
+          if (selected) drawText("SELECCIONADO", x + 150, y + 205, 16, "#4dff88", "center", "900");
+        });
+      }
+
+      drawCarSelect() {
+        drawText("Selecciona Auto", W / 2, 86, 38, "#00f5ff", "center", "900");
+        drawText("A/D o Flechas para cambiar · Enter para iniciar carrera", W / 2, 118, 16, "#9fb4c9", "center", "600");
+        this.drawOptionCards(cars, this.carIndex, (item, x, y, selected) => {
+          drawText(item.name, x + 150, y + 52, 28, item.color, "center", "900");
+          drawText(item.tagline, x + 150, y + 86, 14, "#eef7ff", "center", "600");
+          drawText(`Vida ${item.baseHp} · Velocidad ${item.baseMaxSpeed}`, x + 150, y + 128, 14, "#ffd166", "center", "700");
+          drawText(`Aceleración ${item.baseAcceleration} · Control ${item.baseControl}`, x + 150, y + 154, 14, "#9fb4c9", "center", "700");
+          if (selected) drawText("LISTO PARA CORRER", x + 150, y + 205, 16, "#4dff88", "center", "900");
+        });
+      }
+
+      drawOptionCards(items, selectedIndex, renderer) {
+        const startX = 150;
+        const gap = 50;
+        const cardW = 300;
+        const cardH = 250;
+        for (let i = 0; i < items.length; i++) {
+          const x = startX + i * (cardW + gap);
+          const y = 176;
+          const selected = i === selectedIndex;
+          drawPanel(x, y, cardW, cardH);
+          if (selected) {
+            ctx.save();
+            ctx.strokeStyle = "#ffd166";
+            ctx.lineWidth = 4;
+            ctx.shadowColor = "#ffd166";
+            ctx.shadowBlur = 18;
+            ctx.beginPath();
+            ctx.roundRect(x + 4, y + 4, cardW - 8, cardH - 8, 12);
+            ctx.stroke();
+            ctx.restore();
+          }
+          renderer(items[i], x, y, selected);
+        }
+      }
+
+      drawEnd(win) {
+        drawPanel(165, 120, 630, 300);
+        drawText(win ? "CLASIFICASTE" : "BAKATA NO PERDONA", W / 2, 202, 46, win ? "#4dff88" : "#ff3355", "center", "900");
+        drawText(win ? "Monserrate te está mirando." : "Tu auto quedó fuera de carrera.", W / 2, 256, 22, "#eef7ff", "center", "700");
+        drawText("Presiona Enter para reiniciar", W / 2, 334, 22, "#ffd166", "center", "900");
+      }
+    }
+
+    const game = new Game();
+    let lastTime = performance.now();
+
+    function loop(now) {
+      const dt = Math.min(0.033, (now - lastTime) / 1000);
+      lastTime = now;
+      game.update(dt);
+      game.draw();
+      pressed.clear();
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
