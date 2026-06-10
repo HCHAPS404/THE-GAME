@@ -116,7 +116,7 @@
   }
 
   const USE_ATLAS=false; // desactiva sprites JPEG para evitar sobreposición
-  const USE_CAR_ATLAS=false; // usa formas vectoriales para autos
+  const USE_CAR_ATLAS=false; // dibuja autos vectoriales
 
   const CAR_SPRITES=Object.freeze({
     street:{sx:73,sy:88,sw:178,sh:244,accent:COLOR.cyan},
@@ -293,26 +293,26 @@
     laps:3,
     maxTime:180,
     roadWidth:180,
-    worldW:1800,
-    worldH:1200,
+    worldW:2800,
+    worldH:1900,
     points:[
-      {x:220,y:980,z:0,name:"Salida Suroeste"},
-      {x:520,y:1120,z:6,name:"Sur 1"},
-      {x:900,y:1140,z:10,name:"Sur 2"},
-      {x:1260,y:1100,z:14,name:"Sur 3"},
-      {x:1540,y:980,z:20,name:"Sur-Este"},
-      {x:1700,y:800,z:30,name:"Este 1"},
-      {x:1740,y:600,z:44,name:"Este 2"},
-      {x:1660,y:420,z:58,name:"Noreste"},
-      {x:1450,y:260,z:72,name:"Norte 1"},
-      {x:1180,y:200,z:84,name:"Norte 2"},
-      {x:900,y:180,z:92,name:"Norte 3"},
-      {x:620,y:200,z:88,name:"Noroeste 1"},
-      {x:420,y:280,z:76,name:"Noroeste 2"},
-      {x:260,y:460,z:60,name:"Oeste 1"},
-      {x:200,y:680,z:42,name:"Oeste 2"},
-      {x:220,y:880,z:24,name:"Oeste 3"},
-      {x:220,y:980,z:6,name:"Meta Bakata"}
+      {x:280,y:1320,z:0,name:"Salida Suroeste"},
+      {x:700,y:1500,z:8,name:"Sur 1"},
+      {x:1200,y:1540,z:12,name:"Sur 2"},
+      {x:1700,y:1480,z:18,name:"Sur 3"},
+      {x:2100,y:1340,z:26,name:"Sur-Este"},
+      {x:2280,y:1120,z:36,name:"Este 1"},
+      {x:2350,y:880,z:50,name:"Este 2"},
+      {x:2260,y:620,z:64,name:"Noreste"},
+      {x:2000,y:360,z:78,name:"Norte 1"},
+      {x:1640,y:240,z:90,name:"Norte 2"},
+      {x:1220,y:200,z:98,name:"Norte 3"},
+      {x:860,y:220,z:94,name:"Noroeste 1"},
+      {x:560,y:300,z:84,name:"Noroeste 2"},
+      {x:360,y:500,z:66,name:"Oeste 1"},
+      {x:300,y:800,z:48,name:"Oeste 2"},
+      {x:320,y:1120,z:28,name:"Oeste 3"},
+      {x:280,y:1320,z:8,name:"Meta Bakata"}
     ]
   };
 
@@ -338,6 +338,23 @@
           x:lerp(a.x,b.x,t), y:lerp(a.y,b.y,t), z:lerp(a.z,b.z,t),
           seg:i, t, angle:Math.atan2(b.y-a.y,b.x-a.x)
         };
+      }
+    }
+    const a=pnt(0); return {x:a.x,y:a.y,z:a.z,seg:0,t:0,angle:0};
+  }
+
+  // Suavizado Catmull–Rom para dibujar el trazado de forma más natural
+  function sampleTrackSmooth(progress){
+    let p = ((progress % trackLength) + trackLength) % trackLength;
+    for(let i=0;i<segLen.length;i++){
+      if(p <= cumLen[i+1]){
+        const t = clamp((p-cumLen[i]) / Math.max(1,segLen[i]),0,1);
+        const p0=pnt(i-1), p1=pnt(i), p2=pnt(i+1), p3=pnt(i+2);
+        const cr = (p0,p1,p2,p3,t)=>0.5*((2*p1)+(-p0+p2)*t+(2*p0-5*p1+4*p2-p3)*t*t+(-p0+3*p1-3*p2+p3)*t*t*t);
+        const dcr=(p0,p1,p2,p3,t)=>0.5*((-p0+p2)+2*(2*p0-5*p1+4*p2-p3)*t+3*(-p0+3*p1-3*p2+p3)*t*t);
+        const sx=cr(p0.x,p1.x,p2.x,p3.x,t), sy=cr(p0.y,p1.y,p2.y,p3.y,t), sz=cr(p0.z,p1.z,p2.z,p3.z,t);
+        const dx=dcr(p0.x,p1.x,p2.x,p3.x,t), dy=dcr(p0.y,p1.y,p2.y,p3.y,t);
+        return {x:sx,y:sy,z:sz,seg:i,t,angle:Math.atan2(dy,dx)};
       }
     }
     const a=pnt(0); return {x:a.x,y:a.y,z:a.z,seg:0,t:0,angle:0};
@@ -416,7 +433,7 @@
       this.routeAmp  = ("routeAmp"  in o)? o.routeAmp  : rand(12,28);
       this.routeFreq = ("routeFreq" in o)? o.routeFreq : rand(0.6,1.4);
       this.routePhase = rand(0,Math.PI*2);
-      this.stuckT=0;
+      this.stuckT=0; this.steer=0;
     }
     updateCommon(dt,game){
       this.invul=Math.max(0,this.invul-dt);
@@ -453,8 +470,25 @@
           this.collision=.35; if (typeof playSFX==='function') playSFX('colision');
         }
       }
+      // integrar movimiento
       this.x += Math.cos(this.angle)*this.speed*dt;
       this.y += Math.sin(this.angle)*this.speed*dt;
+      // colisión con límites del mundo con rebote reflectivo
+      let hit=false, nwx=0,nwy=0;
+      const m=8;
+      if(this.x<=0){ this.x=m; nwx=1; hit=true; }
+      else if(this.x>=TRACK.worldW){ this.x=TRACK.worldW-m; nwx=-1; hit=true; }
+      if(this.y<=0){ this.y=m; nwy=1; hit=true; }
+      else if(this.y>=TRACK.worldH){ this.y=TRACK.worldH-m; nwy=-1; hit=true; }
+      if(hit){
+        const vx=Math.cos(this.angle)*this.speed, vy=Math.sin(this.angle)*this.speed;
+        const dot=vx*nwx+vy*nwy;
+        const rvx=vx - 2*dot*nwx, rvy=vy - 2*dot*nwy;
+        this.speed=hypot(rvx,rvy)*0.7;
+        this.angle=Math.atan2(rvy,rvx);
+        this.collision=Math.max(this.collision,0.25);
+        if(this.isPlayer){ game.msg('Límite del mapa'); if (typeof playSFX==='function') playSFX('colision'); }
+      }
       this.x=clamp(this.x,0,TRACK.worldW);this.y=clamp(this.y,0,TRACK.worldH);
     }
     updatePlayer(dt,game){
@@ -465,11 +499,24 @@
       const right=keys.has("KeyD")||keys.has("ArrowRight");
       if(up)this.speed+=this.accel*dt;
       else if(down)this.speed-=this.brake*dt;
-      else this.speed*=Math.pow(.94,dt*60);
+      else this.speed*=Math.pow(this.offRoad?.92:.94,dt*60);
       this.speed=clamp(this.speed,-this.maxSpeed*.28,this.maxSpeed);
       const ratio=clamp(Math.abs(this.speed)/this.maxSpeed,0,1);
-      const steering=((right?1:0)-(left?1:0))*this.turn*(.25+ratio*.55)*(this.speed<0?-.50:1);
-      this.angle+=steering*dt;
+      const tgtSteer=((right?1:0)-(left?1:0))*this.turn*(.25+ratio*.55)*(this.speed<0?-.50:1);
+      const grip=(0.6+0.4*this.traction)*(this.offRoad?.6:1)*(1-ratio*0.30);
+      this.steer=lerp(this.steer||0,tgtSteer,Math.min(1,dt*8));
+      this.angle+=this.steer*grip*dt;
+      if(ratio>.5 && Math.abs(this.steer)>1.6){
+        const ang=this.angle, nx=-Math.sin(ang), ny=Math.cos(ang), fx=Math.cos(ang), fy=Math.sin(ang);
+        const off=14, back=20;
+        const lx=this.x-fx*back+nx*off, ly=this.y-fy*back+ny*off;
+        const rx=this.x-fx*back-nx*off, ry=this.y-fy*back-ny*off;
+        game.particles.push(new Skid(lx,ly,this.z,ang,"skid"));
+        game.particles.push(new Skid(rx,ry,this.z,ang,"skid"));
+      } else if(up && ratio<.28){
+        const ang=this.angle, fx=Math.cos(ang), fy=Math.sin(ang);
+        game.particles.push(new Skid(this.x-fx*26,this.y-fy*26,this.z,ang,"dust"));
+      }
       this.applyMotion(dt,game);
       if(keys.has("Space")&&this.fire<=0){game.bullet(this);this.fire=.13;}
       if(pressed.has("KeyE")&&this.emp>0&&this.empCd<=0){this.emp--;this.empCd=1;game.empWave(this.x,this.y);}
@@ -490,7 +537,7 @@
       let centerBias=0;
       if(nearNow.distance>TRACK.roadWidth*0.45){
         const sideSign = Math.sign((this.x-nearNow.x)*nx + (this.y-nearNow.y)*ny) || 0;
-        centerBias = -sideSign*22;
+        centerBias = -sideSign*28;
       }
       // curva local
       const next2=pnt(this.nextWp+1);
@@ -504,7 +551,7 @@
       // onda por progreso
       const progRatio = (this.trackProgress/Math.max(1,trackLength));
       const wave = this.routeAmp * Math.sin(this.routeFreq*progRatio*Math.PI*2 + this.routePhase);
-      let overBias=0, bestAhead=Infinity;
+      let overBias=0, bestAhead=Infinity, frontDX=0, frontDY=0, frontLateral=0;
       for(const r of game.racers){
         if(r===this||r.destroyed)continue;
         const dxR=r.x-this.x, dyR=r.y-this.y, dR=hypot(dxR,dyR);
@@ -512,7 +559,8 @@
         if(ahead>0 && dR<160 && dR<bestAhead){
           bestAhead=dR;
           const side = Math.sign(dxR*nx + dyR*ny) || (Math.random()<.5?1:-1);
-          overBias = side*22*(1-bestAhead/160);
+          overBias = side*30*(1-bestAhead/160);
+          frontDX=dxR; frontDY=dyR; frontLateral = dxR*nx + dyR*ny;
         }
       }
       // evitar obstáculos cercanos por delante
@@ -521,13 +569,13 @@
         if(o.dead)continue;
         const dx=o.x-this.x, dy=o.y-this.y;
         const ahead=dx*Math.cos(this.angle)+dy*Math.sin(this.angle);
-        if(ahead>0 && ahead<140){
+        if(ahead>0 && ahead<180){
           const lateral=dx*nx+dy*ny;
-          const safe=TRACK.roadWidth*0.35;
+          const safe=TRACK.roadWidth*0.40;
           const pen=Math.max(0,safe-Math.abs(lateral));
           if(pen>0){
             const side = Math.sign(lateral)|| (Math.random()<.5?1:-1);
-            obstacleBias += -side * (pen/safe) * 20;
+            obstacleBias += -side * (pen/safe) * 28;
           }
         }
       }
@@ -535,10 +583,11 @@
       if(this.aiStyle==="blocker" && game.player){
         const px=game.player.x+Math.cos(game.player.angle)*24, py=game.player.y+Math.sin(game.player.angle)*24;
         const sideToPlayer = Math.sign((px-this.x)*nx + (py-this.y)*ny) || 0;
-        interceptBias = sideToPlayer*16;
+        interceptBias = sideToPlayer*20;
       }
       const desiredLane = clamp(this.routeBase + styleBias + wave + overBias + interceptBias + centerBias + obstacleBias, -TRACK.roadWidth*0.6, TRACK.roadWidth*0.6);
-      this.aiLane = lerp(this.aiLane, desiredLane, Math.min(1,dt*1.2));
+      const lerpGain = (Math.abs(curve)<0.12) ? 2.2 : 1.0; // cambios de carril más rápidos en rectas
+      this.aiLane = lerp(this.aiLane, desiredLane, Math.min(1,dt*lerpGain));
       const tx=target.x+nx*this.aiLane, ty=target.y+ny*this.aiLane;
       const desired=Math.atan2(ty-this.y,tx-this.x);
       const diff=angleNorm(desired-this.angle);
@@ -550,8 +599,15 @@
       const baseFactor=(near.distance>TRACK.roadWidth*.5?.70:.92);
       const curveFactor=clamp(1-absCurve*0.7,0.55,1.0);
       const dScore=(this.raceScore||0) - (game.player? (game.player.raceScore||0):0);
-      const band=clamp((-dScore)/1000,-0.05,0.10); // behind -> +10%, far ahead -> -5%
-      const targetSpeed=this.maxSpeed*baseFactor*(this.aiAggro+.18)*curveFactor*(1+band);
+      const band=clamp((-dScore)/1000,-0.05,0.12); // behind -> +12%, far ahead -> -5%
+      // gestión de tráfico: si muy cerca de un coche delante, baja algo; si a distancia media y alineado, slipstream
+      let trafficFactor=1.0;
+      if(bestAhead<70) trafficFactor = 1 - Math.max(0,(70-bestAhead)/70)*0.25;
+      let slip=1.0;
+      if(bestAhead>40 && bestAhead<120 && Math.abs(frontLateral)<TRACK.roadWidth*0.25) slip=1.12;
+      let endBoost=1.0;
+      if(game.time && (TRACK.maxTime - game.time) < 30) endBoost=1.08;
+      const targetSpeed=this.maxSpeed*baseFactor*(this.aiAggro+.18)*curveFactor*(1+band)*trafficFactor*slip*endBoost;
       if(this.speed<targetSpeed) this.speed+=this.accel*(0.78 + band*0.5)*dt; else this.speed-=this.brake*(0.42 + absCurve*0.2)*dt;
       this.speed=clamp(this.speed,0,this.maxSpeed);
 
@@ -562,6 +618,20 @@
         this.aiLane*=0.7;
         this.angle = this.angle + clamp(angleNorm(desired-this.angle),-0.6,0.6)*dt*4.0;
         this.speed += this.accel*1.2*dt;
+      }
+      // IA dispara cuando tiene lock razonable y cooldown listo (activas tras 5s de carrera)
+      const tgt = game.findAimTarget(this);
+      if(tgt && game.time>5){
+        const aim = Math.atan2(tgt.y-this.y, tgt.x-this.x);
+        const diff = Math.abs(angleNorm(aim - this.angle));
+        if(this.fire<=0 && diff<0.55){ game.bullet(this); this.fire = 0.18 + rand(0.10,0.25); }
+      }
+      // IA usa EMP si tiene varios cerca o jugador muy próximo
+      if(this.emp>0 && this.empCd<=0){
+        let nearCnt=0; for(const r of game.racers){ if(r!==this && !r.destroyed && Math.hypot(r.x-this.x,r.y-this.y)<200) nearCnt++; }
+        if(nearCnt>=2 || (game.player && Math.hypot(game.player.x-this.x,game.player.y-this.y)<180)){
+          this.emp--; this.empCd=1.0; game.empWave(this.x,this.y);
+        }
       }
       if(this.stuckT>2.8){
         // micro-nudge hacia el siguiente waypoint
@@ -700,6 +770,25 @@
     }
   }
 
+  class Skid{
+    constructor(x,y,z,angle,type="skid"){
+      this.x=x;this.y=y;this.z=z;this.a=angle;this.t=0;this.type=type;this.life= type==="dust"?.5: .9;
+    }
+    update(dt){this.t+=dt;this.life-=dt;}
+    draw(game){
+      const p=game.camera.project(this.x,this.y,this.z-1);
+      const a=clamp(this.life/(this.type==="dust"?.5:.9),0,1);
+      ctx.save();ctx.globalAlpha=a*(this.type==="dust"?.45:.35);
+      ctx.translate(p.x,p.y);ctx.rotate(this.a);
+      if(this.type==="dust"){
+        ctx.fillStyle="rgba(200,200,200,.35)";roundRect(ctx,-6,-3,12,6,2);ctx.fill();
+      }else{
+        ctx.fillStyle="rgba(0,0,0,.55)";roundRect(ctx,-10,-2,20,4,2);ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
   class Obstacle{
     constructor(progress,type,side=0){
       const s=sampleTrack(progress), nx=-Math.sin(s.angle), ny=Math.cos(s.angle);
@@ -732,14 +821,19 @@
       const s=sampleTrack(0), angle=s.angle;
       const start=pnt(0), next=pnt(1);
       const f={x:Math.cos(angle),y:Math.sin(angle)}, r={x:-f.y,y:f.x};
-      const grid=[{a:-40,b:-48},{a:-40,b:48},{a:-112,b:-48},{a:-112,b:48}];
+      const grid=[
+        {a:-40,b:-48}, {a:-40,b:48},
+        {a:-112,b:-48},{a:-112,b:48},
+        {a:-184,b:0}
+      ];
       const gp=g=>({x:start.x+f.x*g.a+r.x*g.b,y:start.y+f.y*g.a+r.y*g.b,z:start.z});
       const g0=gp(grid[0]);
       this.player=new Racer({name:ch.name,isPlayer:true,character:ch,car,x:g0.x,y:g0.y,z:g0.z,angle,nextWp:1,color:car.color,accent:ch.color});
       const enemyData=[
-        {name:"ROOK",color:COLOR.red,accent:"#ff8a00",maxSpeed:340,accel:205,turn:2.80,aiAggro:.88,spriteId:"rook",aiStyle:"inside",routeAmp:26,routeFreq:1.0},
-        {name:"HELIX",color:COLOR.purple,accent:"#f0a0ff",maxSpeed:360,accel:215,turn:3.00,aiAggro:.93,spriteId:"helix",aiStyle:"outside",routeAmp:30,routeFreq:1.2},
-        {name:"POLICÍA",color:"#60a5fa",accent:COLOR.black,maxSpeed:324,accel:210,turn:2.40,aiAggro:.86,car:CARS[1],spriteId:"police",aiStyle:"blocker",routeBase:0,routeAmp:18,routeFreq:0.9}
+        {name:"ROOK",color:COLOR.red,accent:"#ff8a00",maxSpeed:430,accel:290,turn:3.40,aiAggro:.98,spriteId:"rook",aiStyle:"inside",routeAmp:28,routeFreq:1.05},
+        {name:"HELIX",color:COLOR.purple,accent:"#f0a0ff",maxSpeed:460,accel:320,turn:3.70,aiAggro:1.00,spriteId:"helix",aiStyle:"outside",routeAmp:32,routeFreq:1.2},
+        {name:"POLICÍA",color:"#60a5fa",accent:COLOR.black,maxSpeed:395,accel:280,turn:2.80,aiAggro:.98,car:CARS[1],spriteId:"police",aiStyle:"blocker",routeBase:0,routeAmp:18,routeFreq:0.9},
+        {name:"NOVA",color:COLOR.orange,accent:"#ffd480",maxSpeed:410,accel:290,turn:3.20,aiAggro:.98,spriteId:"street",aiStyle:"standard",routeBase:10,routeAmp:24,routeFreq:1.1}
       ];
       this.racers=[this.player];
       enemyData.forEach((e,i)=>{
@@ -755,7 +849,12 @@
       });
       this.bullets=[];this.particles=[];
       this.pickups=[new Pickup(trackLength*.22),new Pickup(trackLength*.48),new Pickup(trackLength*.71),new Pickup(trackLength*.88)];
-      this.obstacles=[];
+      this.obstacles=[
+        new Obstacle(trackLength*.18,"barrier",-56),
+        new Obstacle(trackLength*.36,"debris",44),
+        new Obstacle(trackLength*.62,"civil",-40),
+        new Obstacle(trackLength*.84,"barrier",52)
+      ];
       this.time=0;this.countdown=3.2;this.message="";this.warning="";this.finalPos=null;this.emp=null;
       this.camera.x=this.player.x;this.camera.y=this.player.y;this.camera.z=this.player.z;this.camera.zoom=.82;
     }
@@ -933,6 +1032,13 @@
       grad.addColorStop(1,'rgba(0,255,200,0)');
       ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
       ctx.restore();
+      {
+        const r=Math.max(W,H);
+        const vg=ctx.createRadialGradient(W/2,H/2,r*0.35,W/2,H/2,r*0.82);
+        vg.addColorStop(0,'rgba(0,0,0,0)');
+        vg.addColorStop(1,'rgba(0,0,0,0.26)');
+        ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+      }
     }
     drawWorld(){
       // Aplicamos una "proyección iso" por función: el mundo no rota realmente, se proyectan puntos.
@@ -976,8 +1082,8 @@
     }
     drawIsoTrack(){
       const pts=[];
-      const samples=220;
-      for(let i=0;i<samples;i++)pts.push(sampleTrack((i/samples)*trackLength));
+      const samples=300;
+      for(let i=0;i<samples;i++)pts.push(sampleTrackSmooth((i/samples)*trackLength));
 
       // Sombra/elevación
       this.strokeProjectedPath(pts,TRACK.roadWidth+42,"rgba(0,0,0,.55)",10,14);
@@ -1001,11 +1107,33 @@
         left.push({x:s.x+nx*wallOffset,y:s.y+ny*wallOffset,z:s.z});
         right.push({x:s.x-nx*wallOffset,y:s.y-ny*wallOffset,z:s.z});
       }
-      this.strokeProjectedPath(left,10,"rgba(40,200,255,.22)",8,6);
-      this.strokeProjectedPath(right,10,"rgba(40,200,255,.22)",8,6);
+      this.strokeProjectedPath(left,14,"rgba(40,200,255,.22)",10,6);
+      this.strokeProjectedPath(right,14,"rgba(40,200,255,.22)",10,6);
+      this.strokeProjectedPath(left,3,"rgba(255,255,255,.45)",0,2);
+      this.strokeProjectedPath(right,3,"rgba(255,255,255,.45)",0,2);
+
+      for(let i=8;i<pts.length-8;i+=12){
+        const a0=pts[i-8].angle, a1=pts[i+8].angle; const d=angleNorm(a1-a0);
+        if(Math.abs(d)>0.28){
+          const s=pts[i]; const ang=s.angle; const nx=-Math.sin(ang), ny=Math.cos(ang);
+          const f={x:Math.cos(ang),y:Math.sin(ang)};
+          const side=Math.sign(d)||1;
+          const baseX=s.x+nx*side*(TRACK.roadWidth*0.70), baseY=s.y+ny*side*(TRACK.roadWidth*0.70);
+          const offs=[-28,0,28];
+          for(let k=0;k<3;k++){
+            const wx=baseX+f.x*offs[k], wy=baseY+f.y*offs[k];
+            const p=this.camera.project(wx,wy,s.z+3);
+            ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(ang);
+            const sz=8*this.camera.zoom;
+            ctx.fillStyle="rgba(255,255,0,.88)"; ctx.shadowColor=COLOR.yellow; ctx.shadowBlur=10;
+            ctx.beginPath(); ctx.moveTo(0,-sz); ctx.lineTo(-sz,sz); ctx.lineTo(sz,sz); ctx.closePath(); ctx.fill();
+            ctx.restore();
+          }
+        }
+      }
 
       // Meta
-      const start=sampleTrack(0), n=sampleTrack(45);
+      const start=sampleTrackSmooth(0), n=sampleTrackSmooth(45);
       const ang=Math.atan2(n.y-start.y,n.x-start.x), nx=-Math.sin(ang),ny=Math.cos(ang);
       const a=this.camera.project(start.x+nx*86,start.y+ny*86,start.z+1);
       const b=this.camera.project(start.x-nx*86,start.y-ny*86,start.z+1);
@@ -1040,6 +1168,21 @@
         if(it.type==="bullet")it.o.draw(this);
         if(it.type==="racer")it.o.draw(this);
         if(it.type==="particle")it.o.draw(this);
+      }
+
+      // Marcadores de peligro sobre obstáculos (chevrons triangulares)
+      for(const o of this.obstacles){
+        if(o.dead)continue;
+        const p=this.camera.project(o.x,o.y,o.z+28);
+        const t=performance.now()/1000; const pulse=1+Math.sin(t*4+o.x*0.01+o.y*0.01)*0.12;
+        const s=10*this.camera.zoom*pulse;
+        let col=COLOR.orange;
+        if(o.type==="barrier") col=COLOR.red; else if(o.type==="civil") col=COLOR.purple;
+        ctx.save();
+        ctx.translate(p.x,p.y-14*this.camera.zoom);
+        ctx.shadowColor=col;ctx.shadowBlur=14;ctx.fillStyle=col;ctx.strokeStyle="#000";ctx.lineWidth=1.5;
+        ctx.beginPath();ctx.moveTo(0,-s);ctx.lineTo(-s, s);ctx.lineTo(s, s);ctx.closePath();ctx.fill();ctx.stroke();
+        ctx.restore();
       }
 
       const target=this.findAimTarget(this.player);
@@ -1101,7 +1244,14 @@
       ctx.save();ctx.strokeStyle="rgba(255,255,255,.38)";ctx.lineWidth=3;ctx.beginPath();
       TRACK.points.forEach((p,i)=>{const px=x+p.x*sx,py=y+p.y*sy;if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);});
       ctx.closePath();ctx.stroke();
-      for(const o of this.obstacles){if(o.dead)continue;ctx.fillStyle=COLOR.orange;ctx.fillRect(x+o.x*sx-2,y+o.y*sy-2,4,4);}
+      for(const o of this.obstacles){
+        if(o.dead)continue;
+        const px=x+o.x*sx, py=y+o.y*sy;
+        let col=COLOR.orange; if(o.type==="barrier") col=COLOR.red; else if(o.type==="civil") col=COLOR.purple;
+        ctx.fillStyle=col; ctx.strokeStyle="#000"; ctx.lineWidth=1;
+        // triángulo hacia arriba
+        ctx.beginPath();ctx.moveTo(px,py-4);ctx.lineTo(px-4,py+3);ctx.lineTo(px+4,py+3);ctx.closePath();ctx.fill();ctx.stroke();
+      }
       for(const r of this.racers){if(r.destroyed)continue;ctx.fillStyle=r.isPlayer?COLOR.yellow:r.color;ctx.beginPath();ctx.arc(x+r.x*sx,y+r.y*sy,r.isPlayer?4:3,0,Math.PI*2);ctx.fill();}
       ctx.restore();
     }
