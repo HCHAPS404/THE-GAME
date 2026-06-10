@@ -21,11 +21,25 @@ Del archivo `bakata_2089_ui_components.html` se reutilizó conceptualmente:
 5. Hay control defensivo de errores de render/update.
 6. La demo corre con doble clic en Chrome.
 
+## Mapa de imágenes integrado
+
+- `pagina_inicio.jpeg`: pantalla `START`.
+- `seleccion_personajes.jpeg`: pantalla `CHARACTER`, con marco dinámico sobre JES/TRISH.
+- `seleccion_auto.jpeg`: pantalla `CAR`, con marco dinámico sobre CALLEJERO/BLINDADO.
+- `hud.jpeg`: overlay sutil en `drawHUD` durante carrera.
+- `tipos_autos.jpeg`: atlas de sprites para jugador y rivales en `RACE`.
+- `sprites_imagenes.jpeg`: atlas activo para proyectiles, pickup EMP, obstáculos y efectos.
+- `marco_trabajo.jpeg`: guía visual de paleta/tipografía/efectos.
+
 ## Próximo paso recomendado
 
-Cuando los assets reales estén en GitHub:
+- Ajustar con más precisión los recortes del atlas si se regeneran los sprites.
+- Balancear cantidad/posición de obstáculos por dificultad.
+- Mantener fallback procedural si una imagen falla.
 
-- moverlos a `assets/cars`, `assets/characters`, `assets/track`, `assets/ui`;
-- agregar `loadImageSafe`;
-- reemplazar autos procedurales por sprites isométricos;
-- mantener fallback procedural si una imagen falla.
+## Jugabilidad integrada
+
+- La metralleta tiene asistencia de apuntado frontal con indicador `LOCK`.
+- Los proyectiles corrigen trayectoria suavemente hacia el objetivo bloqueado.
+- Los pickups EMP, chispas, explosiones y pulso EMP usan atlas con animación por escala/rotación/alpha.
+- La pista incluye obstáculos físicos con colisión y marcadores en minimapa.
